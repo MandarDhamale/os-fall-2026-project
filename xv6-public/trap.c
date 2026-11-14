@@ -14,6 +14,11 @@ extern uint vectors[];  // in vectors.S: array of 256 entry pointers
 struct spinlock tickslock;
 uint ticks;
 
+int mappages(pde_t *pgdir, void *va, uint size, uint pa, int perm);
+pte_t *walkpgdir(pde_t *pgdir, const void *va, int alloc);
+const int LAZY_ALLOC_PAGES = 1;
+const int LOCALITY_ALLOC_PAGES = 3;
+
 void
 tvinit(void)
 {
@@ -77,6 +82,55 @@ trap(struct trapframe *tf)
             cpuid(), tf->cs, tf->eip);
     lapiceoi();
     break;
+  case T_PGFLT:
+    if(myproc() != 0 && rcr2() < myproc()->sz){
+      uint fault_va = rcr2();
+      uint a = PGROUNDDOWN(fault_va);
+      pte_t *pte = walkpgdir(myproc()->pgdir, (char*)a, 0);
+      if(pte == 0 || (*pte & PTE_P) == 0){
+        char *mem;
+        int i;
+        int alloc_ok = 1;
+#ifdef ALLOC_LOCALITY
+        int num_pages = LOCALITY_ALLOC_PAGES;
+#else
+        int num_pages = LAZY_ALLOC_PAGES;
+#endif
+        for(i = 0; i < num_pages; i++){
+          uint curr_va = a + i * PGSIZE;
+          if(curr_va >= KERNBASE)
+            break;
+          pte_t *curr_pte = walkpgdir(myproc()->pgdir, (char*)curr_va, 0);
+          if(curr_pte != 0 && (*curr_pte & PTE_P) != 0)
+            continue;
+          mem = kalloc();
+          if(mem == 0){
+            cprintf("page alloc: out of memory\n");
+            myproc()->killed = 1;
+            alloc_ok = 0;
+            break;
+          }
+          memset(mem, 0, PGSIZE);
+          if(mappages(myproc()->pgdir, (char*)curr_va, PGSIZE, V2P(mem), PTE_W|PTE_U) < 0){
+            cprintf("page alloc: mappages failed\n");
+            kfree(mem);
+            myproc()->killed = 1;
+            alloc_ok = 0;
+            break;
+          }
+#ifdef ALLOC_LOCALITY
+          cprintf("[LOCALITY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x (%d/%d)\n",
+                  fault_va, myproc()->pid, myproc()->name, curr_va, i + 1, num_pages);
+#else
+          cprintf("[LAZY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x\n",
+                  fault_va, myproc()->pid, myproc()->name, curr_va);
+#endif
+        }
+        if(alloc_ok)
+          break;
+      }
+    }
+    // Fall through
 
   //PAGEBREAK: 13
   default:

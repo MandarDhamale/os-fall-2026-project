@@ -96,14 +96,25 @@ endif
 SCHED_CLEAN := $(subst ],,$(subst [,,$(SCHEDULER)))
 CFLAGS += -DSCHED_$(SCHED_CLEAN)
 
-# Force rebuild of proc.o and trap.o whenever SCHEDULER changes
+ifndef ALLOCATOR
+ALLOCATOR := LAZY
+endif
+ALLOC_CLEAN := $(subst ],,$(subst [,,$(ALLOCATOR)))
+CFLAGS += -DALLOC_$(ALLOC_CLEAN)
+
+# Force rebuild of proc.o and trap.o whenever SCHEDULER or ALLOCATOR changes
 SCHED_FILE := .scheduler_$(SCHED_CLEAN)
 $(SCHED_FILE):
 	rm -f .scheduler_* proc.o trap.o kernel xv6.img
 	touch $(SCHED_FILE)
 
+ALLOC_FILE := .allocator_$(ALLOC_CLEAN)
+$(ALLOC_FILE):
+	rm -f .allocator_* trap.o kernel xv6.img
+	touch $(ALLOC_FILE)
+
 proc.o: proc.c $(SCHED_FILE)
-trap.o: trap.c $(SCHED_FILE)
+trap.o: trap.c $(SCHED_FILE) $(ALLOC_FILE)
 
 xv6.img: bootblock kernel
 	dd if=/dev/zero of=xv6.img count=10000
@@ -212,7 +223,7 @@ clean:
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
 	*.o *.d *.asm *.sym vectors.S bootblock entryother \
 	initcode initcode.out kernel xv6.img fs.img kernelmemfs \
-	xv6memfs.img mkfs .gdbinit .scheduler_* \
+	xv6memfs.img mkfs .gdbinit .scheduler_* .allocator_* \
 	$(UPROGS)
 
 # make a printout

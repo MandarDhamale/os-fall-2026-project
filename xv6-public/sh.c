@@ -75,6 +75,20 @@ runcmd(struct cmd *cmd)
     ecmd = (struct execcmd*)cmd;
     if(ecmd->argv[0] == 0)
       exit();
+    if(ecmd->argv[0][0] != '/'){
+      int fd = open(ecmd->argv[0], 0);
+      if(fd >= 0){
+        close(fd);
+      } else {
+        char pathbuf[128];
+        int len = strlen(ecmd->argv[0]);
+        if(len + 2 <= sizeof(pathbuf)){
+          pathbuf[0] = '/';
+          memmove(pathbuf + 1, ecmd->argv[0], len + 1);
+          exec(pathbuf, ecmd->argv);
+        }
+      }
+    }
     exec(ecmd->argv[0], ecmd->argv);
     printf(2, "exec %s failed\n", ecmd->argv[0]);
     break;
