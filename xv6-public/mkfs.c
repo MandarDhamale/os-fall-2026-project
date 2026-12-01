@@ -273,7 +273,7 @@ iappend(uint inum, void *xp, int n)
         din.addrs[fbn] = xint(freeblock++);
       }
       x = xint(din.addrs[fbn]);
-    } else {
+    } else if(fbn - NDIRECT < NINDIRECT) {
       if(xint(din.addrs[NDIRECT]) == 0){
         din.addrs[NDIRECT] = xint(freeblock++);
       }
@@ -283,6 +283,27 @@ iappend(uint inum, void *xp, int n)
         wsect(xint(din.addrs[NDIRECT]), (char*)indirect);
       }
       x = xint(indirect[fbn-NDIRECT]);
+    } else {
+      uint bn = fbn - NDIRECT - NINDIRECT;
+      uint d_idx = bn / NDINDIRECT;
+      uint rem = bn % NDINDIRECT;
+      uint idx1 = rem / NINDIRECT;
+      uint idx2 = rem % NINDIRECT;
+      uint dindirect[NINDIRECT];
+      if(xint(din.addrs[NDIRECT + 1 + d_idx]) == 0){
+        din.addrs[NDIRECT + 1 + d_idx] = xint(freeblock++);
+      }
+      rsect(xint(din.addrs[NDIRECT + 1 + d_idx]), (char*)dindirect);
+      if(dindirect[idx1] == 0){
+        dindirect[idx1] = xint(freeblock++);
+        wsect(xint(din.addrs[NDIRECT + 1 + d_idx]), (char*)dindirect);
+      }
+      rsect(xint(dindirect[idx1]), (char*)indirect);
+      if(indirect[idx2] == 0){
+        indirect[idx2] = xint(freeblock++);
+        wsect(xint(dindirect[idx1]), (char*)indirect);
+      }
+      x = xint(indirect[idx2]);
     }
     n1 = min(n, (fbn + 1) * BSIZE - off);
     rsect(x, buf);

@@ -9,6 +9,7 @@
 #include "spinlock.h"
 #include "sleeplock.h"
 #include "file.h"
+#include "stat.h"
 
 struct devsw devsw[NDEV];
 struct {
@@ -118,19 +119,39 @@ int
 filewrite(struct file *f, char *addr, int n)
 {
   int r;
+  static char zeros[BSIZE];
 
   if(f->writable == 0)
     return -1;
   if(f->type == FD_PIPE)
     return pipewrite(f->pipe, addr, n);
   if(f->type == FD_INODE){
+    // If lseek moved f->off beyond f->ip->size on a regular file, fill the hole with zeros first.
+    while(f->ip->type != T_DEV && f->off > f->ip->size){
+      int hole;
+      int nz;
+      begin_op();
+      ilock(f->ip);
+      if(f->ip->type != T_DEV && f->off > f->ip->size){
+        hole = f->off - f->ip->size;
+        nz = hole > BSIZE ? BSIZE : hole;
+        r = writei(f->ip, zeros, f->ip->size, nz);
+      } else {
+        r = 0;
+      }
+      iunlock(f->ip);
+      end_op();
+      if(r <= 0)
+        return -1;
+    }
+
     // write a few blocks at a time to avoid exceeding
     // the maximum log transaction size, including
     // i-node, indirect block, allocation blocks,
     // and 2 blocks of slop for non-aligned writes.
     // this really belongs lower down, since writei()
     // might be writing a device like the console.
-    int max = ((MAXOPBLOCKS-1-1-2) / 2) * 512;
+    int max = ((MAXOPBLOCKS-1-2-2) / 2) * 512;
     int i = 0;
     while(i < n){
       int n1 = n - i;

@@ -21,9 +21,14 @@ struct superblock {
   uint bmapstart;    // Block number of first free map block
 };
 
-#define NDIRECT 12
+#ifndef NDOUBLY
+#define NDOUBLY 2
+#endif
+
+#define NDIRECT (12 - NDOUBLY)
 #define NINDIRECT (BSIZE / sizeof(uint))
-#define MAXFILE (NDIRECT + NINDIRECT)
+#define NDINDIRECT (NINDIRECT * NINDIRECT)
+#define MAXFILE (NDIRECT + NINDIRECT + (NDOUBLY * NDINDIRECT))
 
 // On-disk inode structure
 struct dinode {
@@ -32,7 +37,7 @@ struct dinode {
   short minor;          // Minor device number (T_DEV only)
   short nlink;          // Number of links to inode in file system
   uint size;            // Size of file (bytes)
-  uint addrs[NDIRECT+1];   // Data block addresses
+  uint addrs[NDIRECT + 1 + NDOUBLY];   // Data block addresses
 };
 
 // Inodes per block.

@@ -16,6 +16,8 @@
 #include "file.h"
 #include "fcntl.h"
 
+#define MAX_SYMLINK_DEPTH 10
+
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -302,12 +304,78 @@ sys_open(void)
       return -1;
     }
   } else {
-    if((ip = namei(path)) == 0){
-      end_op();
-      return -1;
+    char name[DIRSIZ];
+    struct inode *dp = nameiparent(path, name);
+    if(dp == 0){
+      if((ip = namei(path)) == 0){
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+    } else {
+      ilock(dp);
+      ip = dirlookup(dp, name, 0);
+      iunlock(dp);
+      if(ip == 0){
+        iput(dp);
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+      if(ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)){
+        int depth = 0;
+        char target[128];
+        while(ip->type == T_SYMLINK){
+          if(depth >= MAX_SYMLINK_DEPTH){
+            iunlockput(ip);
+            if(dp)
+              iput(dp);
+            end_op();
+            return -1;
+          }
+          if(ip->size == 0 || ip->size >= sizeof(target) ||
+             readi(ip, target, 0, ip->size) != ip->size){
+            iunlockput(ip);
+            if(dp)
+              iput(dp);
+            end_op();
+            return -1;
+          }
+          target[ip->size] = 0;
+          iunlockput(ip);
+
+          struct inode *next_dp = nameiparentat(dp, target, name);
+          if(next_dp == 0){
+            if(dp){
+              iput(dp);
+              dp = 0;
+            }
+            if((ip = namei(target)) == 0){
+              end_op();
+              return -1;
+            }
+            ilock(ip);
+          } else {
+            if(dp)
+              iput(dp);
+            dp = next_dp;
+            ilock(dp);
+            ip = dirlookup(dp, name, 0);
+            iunlock(dp);
+            if(ip == 0){
+              iput(dp);
+              end_op();
+              return -1;
+            }
+            ilock(ip);
+          }
+          depth++;
+        }
+      }
+      if(dp)
+        iput(dp);
     }
-    ilock(ip);
-    if(ip->type == T_DIR && omode != O_RDONLY){
+    if(ip->type == T_DIR && (omode & ~O_NOFOLLOW) != O_RDONLY){
       iunlockput(ip);
       end_op();
       return -1;
@@ -440,5 +508,47 @@ sys_pipe(void)
   }
   fd[0] = fd0;
   fd[1] = fd1;
+  return 0;
+}
+
+int
+sys_lseek(void)
+{
+  struct file *f;
+  int offset;
+
+  if(argfd(0, 0, &f) < 0 || argint(1, &offset) < 0)
+    return -1;
+  if(f->type != FD_INODE || f->ip->type == T_DEV)
+    return -1;
+  if((int)f->off + offset < 0)
+    return -1;
+  f->off += offset;
+  return f->off;
+}
+
+int
+sys_symlink(void)
+{
+  char *target, *path;
+  struct inode *ip;
+  int len;
+
+  if(argstr(0, &target) < 0 || argstr(1, &path) < 0)
+    return -1;
+
+  begin_op();
+  if((ip = create(path, T_SYMLINK, 0, 0)) == 0){
+    end_op();
+    return -1;
+  }
+  len = strlen(target);
+  if(writei(ip, target, 0, len) != len){
+    iunlockput(ip);
+    end_op();
+    return -1;
+  }
+  iunlockput(ip);
+  end_op();
   return 0;
 }

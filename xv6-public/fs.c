@@ -63,6 +63,10 @@ balloc(uint dev)
   for(b = 0; b < sb.size; b += BPB){
     bp = bread(dev, BBLOCK(b, sb));
     for(bi = 0; bi < BPB && b + bi < sb.size; bi++){
+      if((bi % 8) == 0 && (uchar)bp->data[bi/8] == 0xff){
+        bi += 7;
+        continue;
+      }
       m = 1 << (bi % 8);
       if((bp->data[bi/8] & m) == 0){  // Is block free?
         bp->data[bi/8] |= m;  // Mark block in use.
@@ -395,6 +399,35 @@ bmap(struct inode *ip, uint bn)
     brelse(bp);
     return addr;
   }
+  bn -= NINDIRECT;
+
+  if(bn < NDOUBLY * NDINDIRECT){
+    uint d_idx = bn / NDINDIRECT;
+    uint rem = bn % NDINDIRECT;
+    uint idx1 = rem / NINDIRECT;
+    uint idx2 = rem % NINDIRECT;
+
+    // Load doubly-indirect block, allocating if necessary.
+    if((addr = ip->addrs[NDIRECT + 1 + d_idx]) == 0)
+      ip->addrs[NDIRECT + 1 + d_idx] = addr = balloc(ip->dev);
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if((addr = a[idx1]) == 0){
+      a[idx1] = addr = balloc(ip->dev);
+      log_write(bp);
+    }
+    brelse(bp);
+
+    // Load secondary singly-indirect block, allocating data block if necessary.
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if((addr = a[idx2]) == 0){
+      a[idx2] = addr = balloc(ip->dev);
+      log_write(bp);
+    }
+    brelse(bp);
+    return addr;
+  }
 
   panic("bmap: out of range");
 }
@@ -407,9 +440,9 @@ bmap(struct inode *ip, uint bn)
 static void
 itrunc(struct inode *ip)
 {
-  int i, j;
-  struct buf *bp;
-  uint *a;
+  int i, j, k, d;
+  struct buf *bp, *bp2;
+  uint *a, *b;
 
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
@@ -428,6 +461,28 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  for(d = 0; d < NDOUBLY; d++){
+    if(ip->addrs[NDIRECT + 1 + d]){
+      bp = bread(ip->dev, ip->addrs[NDIRECT + 1 + d]);
+      a = (uint*)bp->data;
+      for(j = 0; j < NINDIRECT; j++){
+        if(a[j]){
+          bp2 = bread(ip->dev, a[j]);
+          b = (uint*)bp2->data;
+          for(k = 0; k < NINDIRECT; k++){
+            if(b[k])
+              bfree(ip->dev, b[k]);
+          }
+          brelse(bp2);
+          bfree(ip->dev, a[j]);
+        }
+      }
+      brelse(bp);
+      bfree(ip->dev, ip->addrs[NDIRECT + 1 + d]);
+      ip->addrs[NDIRECT + 1 + d] = 0;
+    }
   }
 
   ip->size = 0;
@@ -622,12 +677,14 @@ skipelem(char *path, char *name)
 // path element into name, which must have room for DIRSIZ bytes.
 // Must be called inside a transaction since it calls iput().
 static struct inode*
-namex(char *path, int nameiparent, char *name)
+namex(struct inode *start, char *path, int nameiparent, char *name)
 {
   struct inode *ip, *next;
 
   if(*path == '/')
     ip = iget(ROOTDEV, ROOTINO);
+  else if(start != 0)
+    ip = idup(start);
   else
     ip = idup(myproc()->cwd);
 
@@ -660,11 +717,17 @@ struct inode*
 namei(char *path)
 {
   char name[DIRSIZ];
-  return namex(path, 0, name);
+  return namex(0, path, 0, name);
 }
 
 struct inode*
 nameiparent(char *path, char *name)
 {
-  return namex(path, 1, name);
+  return namex(0, path, 1, name);
+}
+
+struct inode*
+nameiparentat(struct inode *start, char *path, char *name)
+{
+  return namex(start, path, 1, name);
 }

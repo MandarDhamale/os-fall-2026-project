@@ -54,6 +54,7 @@ void ls(char *path, int show_hidden)
   switch (st.type)
   {
   case T_FILE:
+  case T_SYMLINK:
     printf(1, "%s %d %d %d\n", fmtname(path, 0), st.type, st.ino, st.size);
     break;
 

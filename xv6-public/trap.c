@@ -119,11 +119,11 @@ trap(struct trapframe *tf)
             break;
           }
 #ifdef ALLOC_LOCALITY
-          cprintf("[LOCALITY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x (%d/%d)\n",
-                  fault_va, myproc()->pid, myproc()->name, curr_va, i + 1, num_pages);
+          // cprintf("[LOCALITY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x (%d/%d)\n",
+          //         fault_va, myproc()->pid, myproc()->name, curr_va, i + 1, num_pages);
 #else
-          cprintf("[LAZY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x\n",
-                  fault_va, myproc()->pid, myproc()->name, curr_va);
+          // cprintf("[LAZY] Page fault at VA 0x%x (pid %d %s): allocated page 0x%x\n",
+          //         fault_va, myproc()->pid, myproc()->name, curr_va);
 #endif
         }
         if(alloc_ok)

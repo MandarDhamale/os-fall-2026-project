@@ -102,7 +102,13 @@ endif
 ALLOC_CLEAN := $(subst ],,$(subst [,,$(ALLOCATOR)))
 CFLAGS += -DALLOC_$(ALLOC_CLEAN)
 
-# Force rebuild of proc.o and trap.o whenever SCHEDULER or ALLOCATOR changes
+ifndef NDOUBLY
+NDOUBLY := 2
+endif
+NDOUBLY_CLEAN := $(subst ],,$(subst [,,$(NDOUBLY)))
+CFLAGS += -DNDOUBLY=$(NDOUBLY_CLEAN)
+
+# Force rebuild whenever SCHEDULER, ALLOCATOR, or NDOUBLY changes
 SCHED_FILE := .scheduler_$(SCHED_CLEAN)
 $(SCHED_FILE):
 	rm -f .scheduler_* proc.o trap.o kernel xv6.img
@@ -113,8 +119,16 @@ $(ALLOC_FILE):
 	rm -f .allocator_* trap.o kernel xv6.img
 	touch $(ALLOC_FILE)
 
-proc.o: proc.c $(SCHED_FILE)
-trap.o: trap.c $(SCHED_FILE) $(ALLOC_FILE)
+NDOUBLY_FILE := .ndoubly_$(NDOUBLY_CLEAN)
+$(NDOUBLY_FILE):
+	rm -f .ndoubly_* *.o mkfs fs.img kernel xv6.img $(UPROGS)
+	touch $(NDOUBLY_FILE)
+
+proc.o: proc.c $(SCHED_FILE) $(NDOUBLY_FILE)
+trap.o: trap.c $(SCHED_FILE) $(ALLOC_FILE) $(NDOUBLY_FILE)
+fs.o: fs.c $(NDOUBLY_FILE)
+file.o: file.c $(NDOUBLY_FILE)
+sysfile.o: sysfile.c $(NDOUBLY_FILE)
 
 xv6.img: bootblock kernel
 	dd if=/dev/zero of=xv6.img count=10000
@@ -182,8 +196,8 @@ _forktest: forktest.o $(ULIB)
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o _forktest forktest.o ulib.o usys.o
 	$(OBJDUMP) -S _forktest > forktest.asm
 
-mkfs: mkfs.c fs.h
-	gcc -Wno-error -Wall -o mkfs mkfs.c
+mkfs: mkfs.c fs.h param.h $(NDOUBLY_FILE)
+	gcc -Wno-error -Wall -DNDOUBLY=$(NDOUBLY_CLEAN) -o mkfs mkfs.c
 
 # Prevent deletion of intermediate files, e.g. cat.o, after first build, so
 # that disk image changes after first build are persistent until clean.  More
@@ -213,6 +227,9 @@ UPROGS=\
 	_ticks_running_test\
 	_simple_scheduler_test\
 	_advanced_scheduler_test\
+	_lseektest\
+	_symlinktest\
+	_bigfile\
 
 fs.img: mkfs README $(UPROGS)
 	./mkfs fs.img README $(UPROGS)
@@ -223,7 +240,7 @@ clean:
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
 	*.o *.d *.asm *.sym vectors.S bootblock entryother \
 	initcode initcode.out kernel xv6.img fs.img kernelmemfs \
-	xv6memfs.img mkfs .gdbinit .scheduler_* .allocator_* \
+	xv6memfs.img mkfs .gdbinit .scheduler_* .allocator_* .ndoubly_* \
 	$(UPROGS)
 
 # make a printout
@@ -283,7 +300,7 @@ EXTRA=\
 	mkfs.c ulib.c user.h cat.c echo.c forktest.c grep.c kill.c\
 	ln.c ls.c mkdir.c rm.c stressfs.c usertests.c wc.c zombie.c\
 	printf.c umalloc.c sort.c ticks_running_test.c simple_scheduler_test.c\
-	advanced_scheduler_test.c\
+	advanced_scheduler_test.c lseektest.c symlinktest.c bigfile.c\
 	README dot-bochsrc *.pl toc.* runoff runoff1 runoff.list\
 	.gdbinit.tmpl gdbutil\
 
